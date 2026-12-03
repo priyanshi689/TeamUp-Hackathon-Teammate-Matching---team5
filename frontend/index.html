@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TeamUp — Hackathon Teammate Matching</title>
+    <link rel="stylesheet" href="/css/styles.css" />
+    <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/stompjs@2.3.3/lib/stomp.min.js"></script>
+</head>
+<body>
+    <div id="toast-container"></div>
+
+    <!-- Auth Screen -->
+    <section id="auth-screen" class="auth-wrapper">
+        <div class="auth-card">
+            <div class="brand-header">
+                <div class="brand-logo">TU</div>
+                <div>
+                    <h1>TeamUp</h1>
+                    <p>Hackathon Teammate Matching</p>
+                </div>
+            </div>
+
+            <div class="tabs">
+                <button class="tab-btn active" id="tab-login" onclick="switchAuthTab('login')">Sign In</button>
+                <button class="tab-btn" id="tab-register" onclick="switchAuthTab('register')">Create Account</button>
+            </div>
+
+            <form id="login-form" onsubmit="handleLogin(event)">
+                <label>Email
+                    <input type="email" id="login-email" required placeholder="akshita@teamup.dev" />
+                </label>
+                <label>Password
+                    <input type="password" id="login-password" required placeholder="Password123!" />
+                </label>
+                <button type="submit" class="btn btn-primary full-width">Sign In</button>
+            </form>
+
+            <form id="register-form" class="hidden" onsubmit="handleRegister(event)">
+                <label>Full Name
+                    <input type="text" id="reg-name" required placeholder="Your Name" />
+                </label>
+                <label>Email
+                    <input type="email" id="reg-email" required placeholder="you@hackathon.dev" />
+                </label>
+                <label>Password (min 6 chars)
+                    <input type="password" id="reg-password" required minlength="6" />
+                </label>
+                <label>Role
+                    <select id="reg-role">
+                        <option value="PARTICIPANT">Participant</option>
+                        <option value="CAPTAIN">Team Captain</option>
+                    </select>
+                </label>
+                <button type="submit" class="btn btn-primary full-width">Create Account</button>
+            </form>
+
+            <div class="demo-accounts">
+                <p>Quick Demo Sign-In (Password: <code>Password123!</code>)</p>
+                <div class="demo-chips">
+                    <button type="button" class="chip-btn" onclick="quickLogin('akshita@teamup.dev')">Akshita (Captain)</button>
+                    <button type="button" class="chip-btn" onclick="quickLogin('aditya@teamup.dev')">Aditya (Frontend)</button>
+                    <button type="button" class="chip-btn" onclick="quickLogin('dev@teamup.dev')">Dev (AI/ML)</button>
+                    <button type="button" class="chip-btn" onclick="quickLogin('admin@teamup.dev')">Priyanshi (Admin)</button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Main App Shell -->
+    <div id="app-shell" class="hidden">
+        <header class="topbar">
+            <div class="topbar-left">
+                <div class="brand-logo sm">TU</div>
+                <span class="brand-title">TeamUp</span>
+                <select id="event-selector" onchange="onEventChange()"></select>
+            </div>
+            <nav class="nav-links">
+                <button class="nav-btn active" data-view="discover" onclick="showView('discover')">Discover</button>
+                <button class="nav-btn" data-view="matches" onclick="showView('matches')">Matches & Chat <span id="match-badge" class="badge hidden">0</span></button>
+                <button class="nav-btn" data-view="teams" onclick="showView('teams')">Teams & Invites</button>
+                <button class="nav-btn" data-view="profile" onclick="showView('profile')">My Profile</button>
+                <button class="nav-btn hidden" id="nav-admin" data-view="admin" onclick="showView('admin')">Admin</button>
+            </nav>
+            <div class="topbar-right">
+                <span id="user-pill" class="user-pill"></span>
+                <button class="btn btn-ghost btn-sm" onclick="logout()">Sign Out</button>
+            </div>
+        </header>
+
+        <main class="main-content">
+            <!-- Discover / Swipe View -->
+            <section id="view-discover" class="view">
+                <div class="view-header">
+                    <div>
+                        <h2>Discover Teammates</h2>
+                        <p class="subtitle">Ranked by complementary skills & availability. Use <strong>Touch</strong>, <strong>Mouse</strong>, or <strong>Keyboard (← Pass / → Like)</strong>.</p>
+                    </div>
+                    <button class="btn btn-secondary btn-sm" onclick="loadCandidates()">Refresh Deck</button>
+                </div>
+
+                <div id="swipe-stage" class="swipe-stage"></div>
+
+                <div class="swipe-controls" id="swipe-controls">
+                    <button class="action-circle pass" onclick="swipeCurrent('PASS')" title="Pass (Left Arrow)">✕</button>
+                    <button class="action-circle like" onclick="swipeCurrent('LIKE')" title="Like (Right Arrow)">♥</button>
+                </div>
+            </section>
+
+            <!-- Matches & Chat View -->
+            <section id="view-matches" class="view hidden">
+                <div class="chat-layout">
+                    <aside class="match-list-panel">
+                        <h3>Your Matches</h3>
+                        <div id="match-list" class="match-list"></div>
+                    </aside>
+                    <div class="chat-panel">
+                        <div id="chat-empty" class="empty-state">Select a match on the left to start chatting in real time.</div>
+                        <div id="chat-active" class="chat-active hidden">
+                            <div class="chat-header">
+                                <div>
+                                    <h3 id="chat-peer-name"></h3>
+                                    <span id="chat-peer-role" class="muted"></span>
+                                </div>
+                                <div class="chat-header-actions">
+                                    <button class="btn btn-secondary btn-sm" onclick="inviteChatPeerToTeam()">Invite to Team</button>
+                                    <button class="btn btn-ghost btn-sm danger-text" onclick="blockChatPeer()">Block</button>
+                                    <button class="btn btn-ghost btn-sm danger-text" onclick="openReportModalForChat()">Report</button>
+                                </div>
+                            </div>
+                            <div id="chat-messages" class="chat-messages"></div>
+                            <form class="chat-input-bar" onsubmit="sendChatMessage(event)">
+                                <input type="text" id="chat-input" placeholder="Write a message..." autocomplete="off" required />
+                                <button type="submit" class="btn btn-primary">Send</button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Teams & Invitations View -->
+            <section id="view-teams" class="view hidden">
+                <div class="two-col">
+                    <div class="panel">
+                        <div class="panel-header">
+                            <h3>Teams in Event</h3>
+                            <button class="btn btn-primary btn-sm" onclick="toggleCreateTeamForm()">+ Create Team</button>
+                        </div>
+                        <form id="create-team-form" class="card-form hidden" onsubmit="handleCreateTeam(event)">
+                            <label>Team Name <input type="text" id="team-name" required /></label>
+                            <label>Description <input type="text" id="team-desc" placeholder="What are you building?" /></label>
+                            <label>Max Size <input type="number" id="team-maxsize" min="2" max="10" value="4" required /></label>
+                            <button type="submit" class="btn btn-primary btn-sm">Create Team</button>
+                        </form>
+                        <div id="teams-list" class="stack"></div>
+                    </div>
+
+                    <div class="panel">
+                        <h3>My Invitations</h3>
+                        <div id="invitations-list" class="stack"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Profile View -->
+            <section id="view-profile" class="view hidden">
+                <div class="two-col">
+                    <div class="panel">
+                        <h3>Event Profile</h3>
+                        <p class="subtitle">Your skills and availability determine your candidate ranking.</p>
+                        <form id="profile-form" onsubmit="saveProfile(event)" class="grid-form">
+                            <label>Display Name <input type="text" id="prof-name" required /></label>
+                            <label>Primary Role
+                                <select id="prof-role">
+                                    <option>Backend</option>
+                                    <option>Frontend</option>
+                                    <option>Full Stack</option>
+                                    <option>AI/ML</option>
+                                    <option>Design</option>
+                                    <option>Product</option>
+                                </select>
+                            </label>
+                            <label class="full">Headline <input type="text" id="prof-headline" placeholder="e.g., Spring Boot & Distributed Systems" /></label>
+                            <label class="full">Bio <textarea id="prof-bio" rows="2"></textarea></label>
+                            <label class="full">Your Skills (comma-separated) <input type="text" id="prof-skills" required placeholder="Java,Spring Boot,PostgreSQL" /></label>
+                            <label class="full">Skills You're Looking For <input type="text" id="prof-desired" placeholder="React,UI/UX,ML" /></label>
+                            <label>Available Hours <input type="number" id="prof-hours" min="1" max="72" value="24" required /></label>
+                            <label>Availability Slots <input type="text" id="prof-slots" value="MORNING,AFTERNOON,EVENING" required /></label>
+                            <label>Timezone <input type="text" id="prof-tz" value="UTC+5:30" /></label>
+                            <label>GitHub URL <input type="url" id="prof-github" placeholder="https://github.com/..." /></label>
+                            <div class="full">
+                                <button type="submit" class="btn btn-primary">Save Profile</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div class="panel">
+                        <h3>Blocked Users</h3>
+                        <p class="subtitle">Blocked participants cannot appear in your deck, message you, or invite you.</p>
+                        <div id="blocked-users-list" class="stack"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Admin View -->
+            <section id="view-admin" class="view hidden">
+                <div class="two-col">
+                    <div class="panel">
+                        <h3>Create Hackathon Event</h3>
+                        <form onsubmit="createEvent(event)" class="grid-form">
+                            <label class="full">Title <input type="text" id="ev-title" required /></label>
+                            <label class="full">Theme <input type="text" id="ev-theme" /></label>
+                            <label class="full">Description <textarea id="ev-desc" rows="2"></textarea></label>
+                            <label>Start Date <input type="date" id="ev-start" required /></label>
+                            <label>End Date <input type="date" id="ev-end" required /></label>
+                            <label>Max Team Size <input type="number" id="ev-max" min="2" max="10" value="4" required /></label>
+                            <div class="full"><button type="submit" class="btn btn-primary">Create Event</button></div>
+                        </form>
+                    </div>
+                    <div class="panel">
+                        <h3>Safety Reports</h3>
+                        <div id="admin-reports-list" class="stack"></div>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- Report Modal -->
+    <div id="report-modal" class="modal hidden">
+        <div class="modal-card">
+            <h3>Report User</h3>
+            <form onsubmit="submitReport(event)">
+                <input type="hidden" id="report-target-id" />
+                <label>Reason
+                    <select id="report-reason" required>
+                        <option value="Harassment">Harassment</option>
+                        <option value="Spam">Spam / Solicitation</option>
+                        <option value="Fake Profile">Fake Profile</option>
+                        <option value="Code of Conduct">Code of Conduct Violation</option>
+                    </select>
+                </label>
+                <label>Details
+                    <textarea id="report-details" rows="3" placeholder="Provide brief context..."></textarea>
+                </label>
+                <div class="modal-actions">
+                    <button type="button" class="btn btn-ghost" onclick="closeReportModal()">Cancel</button>
+                    <button type="submit" class="btn btn-danger">Submit Report</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script src="/js/app.js"></script>
+</body>
+</html>
